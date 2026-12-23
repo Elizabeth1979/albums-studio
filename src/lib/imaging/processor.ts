@@ -106,6 +106,11 @@ export function createImageProcessor(): ImageProcessor {
       return ask<FocusReading>((id) => ({ id, measure: thumbnail }))
     },
     dispose() {
+      // Settled, not dropped: a request that never answers keeps whatever is
+      // waiting on it, downloaded photographs included, in memory for good.
+      for (const waiting of pending.values()) {
+        waiting.reject(new Error('Image processing was stopped.'))
+      }
       pending.clear()
       worker.terminate()
     },

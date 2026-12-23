@@ -156,9 +156,9 @@ export async function readEyes(photograph: Blob, boxes: FaceBox[]): Promise<EyeR
     return { kind: 'unavailable', detail: describe(error) }
   }
 
+  // Kept outside the try, so close-ups already made are released if a later face fails.
+  const faces: EyeFace[] = []
   try {
-    const faces: EyeFace[] = []
-
     for (const box of boxes) {
       const area = cutOut(box, bitmap)
       const canvas = new OffscreenCanvas(area.size, area.size)
@@ -189,6 +189,7 @@ export async function readEyes(photograph: Blob, boxes: FaceBox[]): Promise<EyeR
 
     return { kind: 'read', faces }
   } catch (error) {
+    for (const found of faces) if (found.closeUp) URL.revokeObjectURL(found.closeUp)
     return { kind: 'unavailable', detail: describe(error) }
   } finally {
     bitmap.close()

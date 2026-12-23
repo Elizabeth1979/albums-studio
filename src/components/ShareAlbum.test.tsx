@@ -52,12 +52,30 @@ describe('deciding who can open an album', () => {
     expect(screen.queryByLabelText('The link')).not.toBeInTheDocument()
   })
 
-  it('starts sharing when asked', async () => {
+  it('starts sharing only once she confirms it', async () => {
     const { onChangeVisibility } = renderShare()
 
     fireEvent.click(screen.getByRole('radio', { name: /Anyone with the link/ }))
 
+    // Choosing is not sharing: arrow keys move a radio choice, and the old
+    // links come back with it.
+    expect(onChangeVisibility).not.toHaveBeenCalled()
+    expect(screen.getByText(/links you sent then will work again/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Keep it private' })).toHaveFocus()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Share it' }))
+
     await waitFor(() => expect(onChangeVisibility).toHaveBeenCalledWith('link'))
+  })
+
+  it('stays private when she keeps it private', () => {
+    const { onChangeVisibility } = renderShare()
+
+    fireEvent.click(screen.getByRole('radio', { name: /Anyone with the link/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it private' }))
+
+    expect(onChangeVisibility).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Share it' })).not.toBeInTheDocument()
   })
 
   it('stops sharing when asked', async () => {
@@ -180,6 +198,7 @@ describe('the link itself', () => {
     renderShare({ onChangeVisibility })
 
     fireEvent.click(screen.getByRole('radio', { name: /Anyone with the link/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Share it' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('permission denied')
   })

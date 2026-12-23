@@ -60,8 +60,11 @@ export function AlbumQuestions({ albumId, photos, thumbnails, stories, onAnswer 
       .then((open) => {
         if (active) setQuestions(open)
       })
-      // Waiting questions failing to load hides them; it does not stop the album.
-      .catch(() => {})
+      // Said, not swallowed: a failed load looked exactly like having no questions
+      // waiting, and she might pay for new ones to replace questions she already has.
+      .catch(() => {
+        if (active) setError('Questions you were already asked could not be loaded. Reload the page to see them.')
+      })
     return () => {
       active = false
     }
@@ -100,7 +103,9 @@ export function AlbumQuestions({ albumId, photos, thumbnails, stories, onAnswer 
     setError(null)
     try {
       await onAnswer(question.photoId, answerNote(question.question, answer))
-      await settleQuestion(question.id, 'answered')
+      // Bookkeeping only: the answer is saved once the note is. Reported as a
+      // failure, she saved it again and the photo got the note twice.
+      settleQuestion(question.id, 'answered').catch(() => {})
       setQuestions((current) => current.filter((one) => one.id !== question.id))
       setAnswering(null)
       setAnswer('')

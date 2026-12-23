@@ -9,6 +9,9 @@ export const PHOTO_BUCKET = 'photos'
 /** Signed URLs are short-lived on purpose; the bucket itself stays private. */
 const SIGNED_URL_TTL_SECONDS = 60 * 60
 
+/** When an open album signs its photos again: five minutes before the links lapse. */
+export const RESIGN_AFTER_MS = (SIGNED_URL_TTL_SECONDS - 5 * 60) * 1000
+
 /**
  * Whether a piece of owner-written text is published with the album.
  *
@@ -263,28 +266,49 @@ export async function deletePhoto(photo: Photo): Promise<void> {
 }
 
 /**
- * Swaps two photographs' positions.
+ * A photo's new position in its album.
  *
- * Only the pair moves, so a hundred-photo album costs two statements rather
- * than a hundred. They are not one transaction — PostgREST has no way to make
- * them one — so a failure between them leaves both rows on the same sort order.
- * That is why `listPhotos` breaks ties: the worst case is a pair that did not
- * move, never an album that reshuffles itself.
+ * Positions are written one statement at a time — PostgREST has no way to make
+ * them one transaction — so a failure partway leaves two rows on the same sort
+ * order. That is why `listPhotos` breaks ties, and why `swapPlacements` can
+ * still move a pair that shares a position.
  */
-export async function swapPhotoOrder(a: Photo, b: Photo): Promise<void> {
-  const first = await supabase
-    .from('photos')
-    .update({ sort_order: b.sortOrder })
-    .eq('id', a.id)
+export type Placement = { id: string; sortOrder: number }
 
-  if (first.error) throw new Error(first.error.message)
+/**
+ * The positions that change when the photos at `index` and `other` trade places,
+ * in an album listed in order.
+ *
+ * Normally the pair trade positions and nothing else is touched. Two photos that
+ * share a position cannot be moved that way, because trading equal numbers
+ * changes nothing; photos added while an album was still loading were given
+ * positions already taken, so such pairs exist. Then the album is renumbered in
+ * its new order, once, which also clears every other shared position.
+ */
+export function swapPlacements(photos: readonly Photo[], index: number, other: number): Placement[] {
+  const [a, b] = [photos[index], photos[other]]
+  if (a.sortOrder !== b.sortOrder) {
+    return [
+      { id: a.id, sortOrder: b.sortOrder },
+      { id: b.id, sortOrder: a.sortOrder },
+    ]
+  }
 
-  const second = await supabase
-    .from('photos')
-    .update({ sort_order: a.sortOrder })
-    .eq('id', b.id)
+  const order = [...photos]
+  ;[order[index], order[other]] = [order[other], order[index]]
+  return order.flatMap((photo, at) => (photo.sortOrder === at ? [] : [{ id: photo.id, sortOrder: at }]))
+}
 
-  if (second.error) throw new Error(second.error.message)
+/** Writes new positions one at a time, stopping at the first that is refused. */
+export async function savePlacements(placements: Placement[]): Promise<void> {
+  for (const placement of placements) {
+    const written = await supabase
+      .from('photos')
+      .update({ sort_order: placement.sortOrder })
+      .eq('id', placement.id)
+
+    if (written.error) throw new Error(written.error.message)
+  }
 }
 
 /**

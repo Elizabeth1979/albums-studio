@@ -100,6 +100,19 @@ describe('AlbumStory', () => {
     expect(screen.getByRole('status')).toHaveTextContent('The story is on the album.')
   })
 
+  it('says the story is on the album even when marking its draft as used fails', async () => {
+    draftAlbumStory.mockResolvedValue({ id: 'draft-3', body: 'We arrived.', used: 1, limit: 5 })
+    settleDraft.mockRejectedValue(new Error('network'))
+    const onChangeStory = vi.fn().mockResolvedValue(undefined)
+    render(<AlbumStory album={album()} onChangeStory={onChangeStory} />)
+
+    await askForDraft()
+    fireEvent.click(screen.getByRole('button', { name: 'Use this story' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('The story is on the album.'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('puts the cursor in the form it opens, and gives focus back on Cancel', async () => {
     // The button pressed is replaced by the form; left alone, focus falls to
     // the page and nothing says a form has opened.

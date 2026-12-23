@@ -16,6 +16,7 @@ import {
   toCsv,
 } from '../lib/aiCosts'
 import { LiveStatus } from './LiveStatus'
+import { saveFile } from '../lib/saveFile'
 
 /** Whether the panel was left open, so it stays open from one page to the next. */
 const OPEN_KEY = 'albums-studio:ai-costs-open'
@@ -111,12 +112,10 @@ export function useAiCostPanel() {
   }
 
   function download(calls: AiCallWithAlbum[]) {
-    const url = URL.createObjectURL(new Blob([toCsv(calls)], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `ai-costs-${new Date().toISOString().slice(0, 10)}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
+    saveFile(
+      new Blob([toCsv(calls)], { type: 'text/csv;charset=utf-8' }),
+      `ai-costs-${new Date().toISOString().slice(0, 10)}.csv`,
+    )
   }
 
   const button = (

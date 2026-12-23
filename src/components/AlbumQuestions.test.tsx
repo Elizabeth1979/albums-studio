@@ -121,6 +121,28 @@ describe('AlbumQuestions', () => {
     expect(screen.queryByText('Where was this?')).not.toBeInTheDocument()
   })
 
+  it('counts an answer as saved once its note is, even if closing the question fails', async () => {
+    // Reported as a failure, she saved again and the photo got the note twice.
+    listOpenQuestions.mockResolvedValue([{ id: 'q4', photoId: 'p1', question: 'Who is this?', reason: null }])
+    settleQuestion.mockRejectedValue(new Error('network'))
+    const onAnswer = renderQuestions()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer: Who is this?' }))
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'Grandpa.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save answer' }))
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Answer kept'))
+    expect(onAnswer).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says when waiting questions could not be loaded, rather than showing none', async () => {
+    listOpenQuestions.mockRejectedValue(new Error('network'))
+    renderQuestions()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded')
+  })
+
   it('does not close a question whose answer failed to save', async () => {
     listOpenQuestions.mockResolvedValue([{ id: 'q3', photoId: 'p1', question: 'Who is this?', reason: null }])
     renderQuestions([story('p3')], vi.fn().mockRejectedValue(new Error('The note could not be saved.')))

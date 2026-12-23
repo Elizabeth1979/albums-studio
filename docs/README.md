@@ -165,6 +165,16 @@ AI cost.
   longer all pass the check and all be paid for; a call that gets no reply gives its use
   back. Location removal for visitors' original downloads now finds EXIF in PNG and WebP
   files, which store it without the `Exif` label the search used to look for.
+- Review follow-up, 2026-12-23: turning sharing on now asks first, because arrow keys move a
+  radio choice and the album's old links come back with it. Photos chosen while an album is
+  still loading wait for it, because counted from the empty list they took positions already
+  taken; one such pair existed in the live data, and `swapPlacements` renumbers an album
+  when the pair being moved share a position. Photo links are signed again before their
+  hour runs out, on the owner's album and the visitor's page alike (`useResign`). Leaving
+  an album stops the focus check and releases its close-ups. A cover chosen during an upload
+  is kept. Saved answers and stories are no longer reported as failures when only the
+  bookkeeping after them fails. The service worker no longer caches a page under an asset's
+  name.
 - Next: confirming Phase 5's checkpoint on the owner's own album and phone, and trying alt
   suggestions on real photographs before whole-album alt text (slice 2 of
   [the alt drafts plan](plans/2026-11-18-ai-alt-drafts.md)). Phases 1 to 4, 6 and 7 are done

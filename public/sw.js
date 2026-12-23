@@ -13,7 +13,8 @@
  * cache, which is safe because their names change whenever their contents do.
  */
 
-const CACHE = 'albums-studio-assets-v1'
+// v2 clears any page stored under an asset's name before the check below existed.
+const CACHE = 'albums-studio-assets-v2'
 
 /**
  * Vite writes these with a content hash in the name, so they never change.
@@ -87,7 +88,11 @@ self.addEventListener('fetch', (event) => {
         if (cached) return cached
 
         const response = await fetch(request)
-        if (response.ok) {
+        // The host answers an unknown path with the page itself and a 200, so an
+        // asset from an older build came back as HTML. Cached, that page would
+        // have stood in for the script under its name for good.
+        const isPage = (response.headers.get('Content-Type') ?? '').includes('text/html')
+        if (response.ok && !isPage) {
           const cache = await caches.open(CACHE)
           await cache.put(request, response.clone())
         }
