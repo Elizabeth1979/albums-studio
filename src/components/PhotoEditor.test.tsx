@@ -133,6 +133,19 @@ describe('captions and alt text', () => {
     )
   })
 
+  it('stops saying "Saved." once she edits again', async () => {
+    // Left up, it told her the words she was still typing were safe.
+    renderEditor()
+
+    fireEvent.change(screen.getByLabelText('Caption'), { target: { value: 'Dinner' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Caption'), { target: { value: 'Dinner at Gran’s' } })
+
+    expect(screen.queryByText('Saved.')).not.toBeInTheDocument()
+  })
+
   it('reports a refused save without losing what was typed', async () => {
     // Retyping a paragraph because the network dropped is how people stop
     // writing them.

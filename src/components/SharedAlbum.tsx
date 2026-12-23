@@ -3,6 +3,8 @@ import { TILE_SIZES, tileSrcSet } from '../lib/tiles'
 import { type SharedAlbum as Shared, loadSharedAlbum, sharedOriginal } from '../lib/sharing'
 import { PhotoLightbox } from './PhotoLightbox'
 import { Slideshow } from './Slideshow'
+import { useResign } from './useResign'
+import { saveFile } from '../lib/saveFile'
 
 type SharedAlbumProps = { token: string }
 
@@ -14,17 +16,6 @@ type SharedAlbumProps = { token: string }
  * hidden captions and unpublished stories are not withheld here, they were
  * never sent. This component could not reveal them if it tried.
  */
-/** Hands the visitor a file to keep, under the name the server gave it. */
-function save(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  // After the browser has taken it; revoking at once can cancel the save.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000)
-}
-
 /**
  * Downloads one photograph at full quality.
  *
@@ -41,7 +32,7 @@ function DownloadOriginal({ token, photoId, position }: { token: string; photoId
     setError(null)
     try {
       const { blob, name } = await sharedOriginal(token, photoId)
-      save(blob, name)
+      saveFile(blob, name)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'The download could not start.')
     } finally {
@@ -86,6 +77,13 @@ export function SharedAlbum({ token }: SharedAlbumProps) {
       active = false
     }
   }, [token])
+
+  // A failed reload keeps the album on screen and is tried again; a withdrawn
+  // link is found out on the next open, not by blanking a page mid-visit.
+  useResign(async () => {
+    setAlbum(await loadSharedAlbum(token))
+    return true
+  })
 
   if (error) {
     return (

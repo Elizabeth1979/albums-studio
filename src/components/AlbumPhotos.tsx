@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Album } from '../lib/albums'
 import { createImageProcessor } from '../lib/imaging/processor'
 import {
@@ -11,9 +11,10 @@ import {
   pathsOf,
   setInSlideshow,
   photoBytes,
+  savePlacements,
   signedUrls,
   storePhoto,
-  swapPhotoOrder,
+  swapPlacements,
   updatePhotoText,
 } from '../lib/photos'
 import {
@@ -31,6 +32,7 @@ import { Slideshow, ownerSlideshowPhotos } from './Slideshow'
 import { SlideshowChoice } from './SlideshowChoice'
 import { SoftPhotos } from './SoftPhotos'
 import { useModalDialog } from './useModalDialog'
+import { useResign } from './useResign'
 import { groupSimilar } from '../lib/similarity'
 import { mapWithConcurrency } from '../lib/concurrency'
 import type { FocusReading } from '../lib/imaging/measure'
@@ -103,6 +105,36 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
   function imageProcessor() {
     processorRef.current ??= createImageProcessor()
     return processorRef.current
+  }
+
+  // The album and photos as last drawn, for work that finishes after the render
+  // that started it. An upload that read the cover from when it began replaced
+  // a cover the owner chose while it ran.
+  const latest = useRef({ album, photos })
+  useLayoutEffect(() => {
+    latest.current = { album, photos }
+  })
+
+  /**
+   * Settles once the album's photos have loaded (true) or could not be (false).
+   *
+   * Photos chosen before then wait for it. Their positions follow the photos
+   * already in the album, and counted from a list that had not arrived yet they
+   * took positions that were already taken. Made on first use, not in an
+   * effect, because a pick can come before effects have run.
+   */
+  const ready = useRef<{ promise: Promise<boolean>; settle: (loaded: boolean) => void } | null>(null)
+  const loadFailed = useRef(false)
+
+  function albumReady() {
+    if (!ready.current) {
+      let settle: (loaded: boolean) => void = () => {}
+      const promise = new Promise<boolean>((resolve) => {
+        settle = resolve
+      })
+      ready.current = { promise, settle }
+    }
+    return ready.current
   }
 
   useEffect(() => {
@@ -195,7 +227,7 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
    * script is not allowed to read, so hand-fetching one is a way for every
    * measurement to fail while every photograph looks perfectly fine.
    */
-  const measureFocus = useCallback(async (current: Photo[]) => {
+  const measureFocus = useCallback(async (current: Photo[], isActive: () => boolean) => {
     const measurable = current.filter((photo) => photo.storagePath)
     if (measurable.length === 0) return
 
@@ -212,6 +244,8 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
       )
 
       const results = await mapWithConcurrency(measurable, 2, async (photo) => {
+        // An album that has closed downloads nothing more.
+        if (!isActive()) throw new Error('the album was closed')
         const bytes = await photoBytes(photo.storagePath)
 
         // The blur reading goes to the worker; finding the faces cannot, and
@@ -231,6 +265,23 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
 
         return { blur, faces, eyes, bodies }
       })
+
+      // Close-ups are object URLs, and only this function knows about them until
+      // they are recorded. Recorded here, not inside a state update: React drops
+      // updates for an album that has closed, and those URLs were never released.
+      const closeUps = results.flatMap((result) =>
+        result.status === 'fulfilled'
+          ? [
+              ...(result.value.eyes?.kind === 'read' ? result.value.eyes.faces : []),
+              ...(result.value.bodies?.kind === 'read' ? result.value.bodies.bodies : []),
+            ].flatMap((found) => (found.closeUp ? [found.closeUp] : []))
+          : [],
+      )
+      if (!isActive()) {
+        for (const url of closeUps) URL.revokeObjectURL(url)
+        return
+      }
+      for (const url of closeUps) closeUpsRef.current.add(url)
 
       setFocusReadings((known) => {
         const next = new Map(known)
@@ -263,9 +314,6 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
         results.forEach((result, index) => {
           const eyes = result.status === 'fulfilled' ? result.value.eyes : null
           if (!eyes) return
-          if (eyes.kind === 'read') {
-            for (const face of eyes.faces) if (face.closeUp) closeUpsRef.current.add(face.closeUp)
-          }
           next.set(measurable[index].id, eyes)
         })
         return next
@@ -276,14 +324,12 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
         results.forEach((result, index) => {
           const bodies = result.status === 'fulfilled' ? result.value.bodies : null
           if (!bodies) return
-          if (bodies.kind === 'read') {
-            for (const body of bodies.bodies) if (body.closeUp) closeUpsRef.current.add(body.closeUp)
-          }
           next.set(measurable[index].id, bodies)
         })
         return next
       })
     } catch (caught) {
+      if (!isActive()) return
       const detail = describe(caught, 'the focus check could not run')
       setFocusReadings((known) => {
         const next = new Map(known)
@@ -308,6 +354,7 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
         const loaded = await listPhotos(album.id)
         if (!active) return
 
+        loadFailed.current = false
         setPhotos(loaded)
         setError(null)
         await refreshThumbnails(loaded)
@@ -315,8 +362,9 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
 
         // Deliberately not awaited: the album is drawable now, and the focus
         // advice is worth none of that wait.
-        void measureFocus(loaded)
+        void measureFocus(loaded, () => active)
       } catch (caughtError) {
+        loadFailed.current = true
         if (active) setError(describe(caughtError, 'Could not load this album’s photos.'))
       } finally {
         if (active) setLoading(false)
@@ -329,6 +377,13 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
       active = false
     }
   }, [album.id, measureFocus, refreshThumbnails])
+
+  // After the render that drew the loaded photos, so a waiting pick reads them.
+  useEffect(() => {
+    if (!loading) albumReady().settle(!loadFailed.current)
+  }, [loading])
+
+  useResign(async () => (await refreshThumbnails(latest.current.photos)) !== null)
 
   // Story notes load on their own, keyed on which photos are on screen. They are
   // the secondary half of this screen: making the pictures wait on them would
@@ -382,19 +437,6 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
     const current = session.current
     const joining = current.pending > 0
 
-    if (!joining) {
-      current.base = photos
-      current.added = []
-    }
-
-    // The highest position, not the count: after a deletion the count is
-    // already taken by the photograph that is now last.
-    const firstSortOrder = Math.max(
-      joining ? current.nextSortOrder : 0,
-      ...photos.map((photo) => photo.sortOrder + 1),
-    )
-    current.nextSortOrder = firstSortOrder + files.length
-
     const requests = files.map((file) => ({ id: crypto.randomUUID(), file }))
     const waiting = requests.map((request) => ({
       id: request.id,
@@ -410,26 +452,46 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
     setError(null)
 
     current.pending += 1
-    // Chained from the previous pick settling, not succeeding, so one that
-    // went wrong cannot stop every pick after it from starting.
-    current.queue = current.queue.catch(() => undefined).then(() =>
-      runUploads(album.id, requests, firstSortOrder, {
-        processor,
-        store: storePhoto,
-        onItemChange: (item) =>
-          setItems((shown) =>
-            shown.map((existing) => (existing.id === item.id ? item : existing)),
-          ),
-        onPhoto: (photo) => {
-          current.added.push(photo)
-          setPhotos((shown) => [...shown, photo].sort((a, b) => a.sortOrder - b.sortOrder))
-          void addThumbnails(photo)
-        },
-      }),
-    )
-
+    let refused = false
     try {
-      await current.queue
+      if (!(await albumReady().promise)) {
+        refused = true
+        setItems((shown) => shown.filter((item) => !requests.some((request) => request.id === item.id)))
+        setError('This album’s photos did not load, so new ones cannot be placed in it yet. Reload the page and try again.')
+      } else {
+        const known = latest.current.photos
+        if (!joining) {
+          current.base = known
+          current.added = []
+        }
+
+        // The highest position, not the count: after a deletion the count is
+        // already taken by the photograph that is now last.
+        const firstSortOrder = Math.max(
+          joining ? current.nextSortOrder : 0,
+          ...known.map((photo) => photo.sortOrder + 1),
+        )
+        current.nextSortOrder = firstSortOrder + files.length
+
+        // Chained from the previous pick settling, not succeeding, so one that
+        // went wrong cannot stop every pick after it from starting.
+        current.queue = current.queue.catch(() => undefined).then(() =>
+          runUploads(album.id, requests, firstSortOrder, {
+            processor,
+            store: storePhoto,
+            onItemChange: (item) =>
+              setItems((shown) =>
+                shown.map((existing) => (existing.id === item.id ? item : existing)),
+              ),
+            onPhoto: (photo) => {
+              current.added.push(photo)
+              setPhotos((shown) => [...shown, photo].sort((a, b) => a.sortOrder - b.sortOrder))
+              void addThumbnails(photo)
+            },
+          }),
+        )
+        await current.queue
+      }
     } finally {
       current.pending -= 1
     }
@@ -442,15 +504,15 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
     setBusy(false)
 
     const added = current.added
-    if (added.length === 0) return
+    if (refused || added.length === 0) return
 
     const all = [...current.base, ...added].sort((a, b) => a.sortOrder - b.sortOrder)
 
     // The first photograph in an album that has none becomes its cover, so the
     // library card shows the album rather than a bare title. An album that
-    // already has a cover keeps it: this is a default, not a rule about which
-    // photo represents the album.
-    if (!album.coverPhotoId && all[0]) {
+    // already has a cover keeps it, including one chosen while this upload ran:
+    // this is a default, not a rule about which photo represents the album.
+    if (!latest.current.album.coverPhotoId && all[0]) {
       try {
         await onCoverChosen(all[0].id)
       } catch {
@@ -520,21 +582,16 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
   }
 
   async function handleSwap(index: number, other: number) {
-    const [a, b] = [photos[index], photos[other]]
+    const placements = swapPlacements(photos, index, other)
 
-    await swapPhotoOrder(a, b)
+    await savePlacements(placements)
 
-    setPhotos((current) => {
-      const moved = current.map((photo) =>
-        photo.id === a.id
-          ? { ...photo, sortOrder: b.sortOrder }
-          : photo.id === b.id
-            ? { ...photo, sortOrder: a.sortOrder }
-            : photo,
-      )
-
-      return [...moved].sort((one, two) => one.sortOrder - two.sortOrder)
-    })
+    const moved = new Map(placements.map((placement) => [placement.id, placement.sortOrder]))
+    setPhotos((current) =>
+      current
+        .map((photo) => ({ ...photo, sortOrder: moved.get(photo.id) ?? photo.sortOrder }))
+        .sort((one, two) => one.sortOrder - two.sortOrder),
+    )
   }
 
   /**
@@ -564,8 +621,9 @@ export function AlbumPhotos({ album, openPhotoId = null, onCoverChosen }: AlbumP
         // The foreign key nulls the album's cover when its photo goes, which would
         // leave a full album showing an empty card. Hand the job to the next photo
         // rather than making the owner notice and fix it.
-        const next = photos.find((existing) => !gone.has(existing.id))
-        if (album.coverPhotoId && gone.has(album.coverPhotoId) && next) {
+        const { album: now, photos: shown } = latest.current
+        const next = shown.find((existing) => !gone.has(existing.id))
+        if (now.coverPhotoId && gone.has(now.coverPhotoId) && next) {
           try {
             await onCoverChosen(next.id)
           } catch {

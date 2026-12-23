@@ -22,12 +22,16 @@ test.describe('sharing an album', () => {
     await expect(page.getByLabel('The link', { exact: true })).toBeHidden()
   })
 
-  test('produces a link once sharing is turned on', async ({ page }) => {
+  test('produces a link once sharing is turned on and confirmed', async ({ page }) => {
     const calls = await openAlbum(page)
 
     // Clicked rather than `.check()`: the control is fully controlled by the
     // album's stored visibility, so it only moves once the save comes back.
     await page.getByRole('radio', { name: /Anyone with the link/ }).click()
+    // Choosing is not sharing: nothing is written until she says yes.
+    await expect(page.getByRole('button', { name: 'Keep it private' })).toBeFocused()
+    expect(calls.albums()[0].visibility).toBe('private')
+    await page.getByRole('button', { name: 'Share it' }).click()
 
     await expect(page.getByLabel('The link', { exact: true })).toHaveValue(
       /\/shared\/token-for-the-album$/,

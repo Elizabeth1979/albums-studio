@@ -209,7 +209,8 @@ export function AlbumPage({
 
         {error && <p className="form-message error" role="alert">{error}</p>}
 
-        <AlbumPhotos album={album} openPhotoId={openPhotoId} onCoverChosen={onCoverChosen} />
+        {/* Keyed by album: what it holds about uploads and loading belongs to one album. */}
+        <AlbumPhotos key={album.id} album={album} openPhotoId={openPhotoId} onCoverChosen={onCoverChosen} />
 
         {/* After the photographs, for the same reason as sharing: a story is
             written once they are in, and above them it pushed the first one

@@ -8,7 +8,8 @@ import {
   setInSlideshow,
   signedUrls,
   storePhoto,
-  swapPhotoOrder,
+  savePlacements,
+  swapPlacements,
   thumbnailsByPhotoId,
   updatePhotoText,
 } from './photos'
@@ -692,8 +693,34 @@ describe('deletePhoto', () => {
   })
 })
 
-describe('swapPhotoOrder', () => {
-  function swapping(failOn?: 1 | 2) {
+describe('swapPlacements', () => {
+  const at = (id: string, sortOrder: number) => ({ id, sortOrder }) as Photo
+
+  it('gives each photo the other one’s position and touches nothing else', () => {
+    // The alternative is renumbering every photo on every move, which turns a
+    // hundred-photo album into a hundred statements.
+    const album = [at('a', 0), at('b', 1), at('c', 2)]
+
+    expect(swapPlacements(album, 1, 0)).toEqual([
+      { id: 'b', sortOrder: 0 },
+      { id: 'a', sortOrder: 1 },
+    ])
+  })
+
+  it('renumbers the album when the pair share a position, since trading them would change nothing', () => {
+    const album = [at('a', 0), at('b', 1), at('c', 1), at('d', 2)]
+
+    // c moves before b: the album becomes a, c, b, d, numbered 0 to 3. Only the
+    // photos whose number changes are written.
+    expect(swapPlacements(album, 2, 1)).toEqual([
+      { id: 'b', sortOrder: 2 },
+      { id: 'd', sortOrder: 3 },
+    ])
+  })
+})
+
+describe('savePlacements', () => {
+  function saving(failOn?: 1 | 2) {
     const patches: { id: string; sort_order: number }[] = []
     let call = 0
 
@@ -713,13 +740,15 @@ describe('swapPhotoOrder', () => {
     return { patches }
   }
 
-  const a = { id: 'photo-a', sortOrder: 0 } as Photo
-  const b = { id: 'photo-b', sortOrder: 1 } as Photo
+  const placements = [
+    { id: 'photo-a', sortOrder: 1 },
+    { id: 'photo-b', sortOrder: 0 },
+  ]
 
-  it('gives each photo the other one’s position', async () => {
-    const { patches } = swapping()
+  it('writes each new position', async () => {
+    const { patches } = saving()
 
-    await swapPhotoOrder(a, b)
+    await savePlacements(placements)
 
     expect(patches).toEqual([
       { id: 'photo-a', sort_order: 1 },
@@ -727,26 +756,16 @@ describe('swapPhotoOrder', () => {
     ])
   })
 
-  it('touches only the pair, whatever the album holds', async () => {
-    // The alternative is renumbering every photo on every move, which turns a
-    // hundred-photo album into a hundred statements.
-    const { patches } = swapping()
-
-    await swapPhotoOrder(a, b)
-
-    expect(patches).toHaveLength(2)
-  })
-
   it('reports a refused move rather than half-applying it silently', async () => {
-    swapping(2)
+    saving(2)
 
-    await expect(swapPhotoOrder(a, b)).rejects.toThrow('permission denied')
+    await expect(savePlacements(placements)).rejects.toThrow('permission denied')
   })
 
   it('does not attempt the second write when the first is refused', async () => {
-    const { patches } = swapping(1)
+    const { patches } = saving(1)
 
-    await expect(swapPhotoOrder(a, b)).rejects.toThrow('permission denied')
+    await expect(savePlacements(placements)).rejects.toThrow('permission denied')
     expect(patches).toHaveLength(1)
   })
 })

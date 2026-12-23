@@ -163,6 +163,8 @@ export async function findPeopleIn(photograph: Blob): Promise<BodyReading> {
     return { kind: 'unavailable', detail: describe(error) }
   }
 
+  // Kept outside the try, so close-ups already made are released if a later one fails.
+  const bodies: Body[] = []
   try {
     const scale = fitWithin(bitmap.width, bitmap.height, ANALYSIS_CEILING).width / bitmap.width
     const boxes = dropOverlaps(
@@ -179,8 +181,6 @@ export async function findPeopleIn(photograph: Blob): Promise<BodyReading> {
         }]
       }),
     )
-
-    const bodies: Body[] = []
 
     for (const box of boxes) {
       const width = Math.max(8, Math.round(box.width * scale))
@@ -203,6 +203,7 @@ export async function findPeopleIn(photograph: Blob): Promise<BodyReading> {
 
     return { kind: 'read', bodies }
   } catch (error) {
+    for (const found of bodies) if (found.closeUp) URL.revokeObjectURL(found.closeUp)
     return { kind: 'unavailable', detail: describe(error) }
   } finally {
     bitmap.close()

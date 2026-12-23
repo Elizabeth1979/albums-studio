@@ -125,7 +125,9 @@ export function AlbumStory({ album, onChangeStory }: AlbumStoryProps) {
 
     try {
       await onChangeStory(text, draftId)
-      if (outcome) await settleDraft(outcome.id, 'accepted')
+      // Bookkeeping only: the story is on the album once the line above succeeds,
+      // and saying it could not be saved would be untrue.
+      if (outcome) settleDraft(outcome.id, 'accepted').catch(() => {})
       setDone(text.trim() ? 'The story is on the album.' : 'The story was removed from the album.')
       setStage({ kind: 'idle' })
     } catch (caught) {

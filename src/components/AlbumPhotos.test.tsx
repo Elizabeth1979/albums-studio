@@ -22,7 +22,7 @@ const { photosApi, processorApi, createImageProcessor, storiesApi, displayRendit
     signedUrls: vi.fn(),
     updatePhotoText: vi.fn(),
     deletePhoto: vi.fn(),
-    swapPhotoOrder: vi.fn(),
+    savePlacements: vi.fn(),
   },
   processorApi: { process: vi.fn(), measure: vi.fn(), dispose: vi.fn() },
   createImageProcessor: vi.fn(),
@@ -418,6 +418,52 @@ describe('AlbumPhotos', () => {
         expect.objectContaining({ sortOrder: 3 }),
       ),
     )
+  })
+
+  it('downloads nothing more for the focus check once the album is closed', async () => {
+    const held: Array<() => void> = []
+    photosApi.listPhotos.mockResolvedValue([photo(0), photo(1), photo(2), photo(3)])
+    photosApi.photoBytes.mockImplementation(
+      () => new Promise<Blob>((resolve) => held.push(() => resolve(new Blob(['thumb'])))),
+    )
+
+    const view = renderPhotos()
+    // Two at a time: the first pair is downloading.
+    await waitFor(() => expect(photosApi.photoBytes).toHaveBeenCalledTimes(2))
+
+    view.unmount()
+    for (const release of held) release()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(photosApi.photoBytes).toHaveBeenCalledTimes(2)
+  })
+
+  it('places photos chosen while the album is still loading after the ones already in it', async () => {
+    // The button is on screen before the photos arrive. Counted from the empty
+    // list it saw then, a pick took positions 0, 1… that were already taken.
+    let arrive: (photos: Photo[]) => void = () => {}
+    photosApi.listPhotos.mockReturnValue(new Promise<Photo[]>((resolve) => (arrive = resolve)))
+
+    renderPhotos()
+    chooseFiles(['late.jpg'])
+    expect(photosApi.storePhoto).not.toHaveBeenCalled()
+
+    arrive([photo(0), photo(1), photo(2)])
+
+    await waitFor(() =>
+      expect(photosApi.storePhoto).toHaveBeenCalledWith(expect.objectContaining({ sortOrder: 3 })),
+    )
+  })
+
+  it('places nothing in an album whose photos did not load, and says so', async () => {
+    photosApi.listPhotos.mockRejectedValue(new Error('offline'))
+
+    renderPhotos()
+    await screen.findByText('offline')
+    chooseFiles(['one.jpg'])
+
+    expect(await screen.findByText(/did not load, so new ones cannot be placed/)).toBeInTheDocument()
+    expect(photosApi.storePhoto).not.toHaveBeenCalled()
   })
 
   describe('choosing more photos while some are still uploading', () => {
@@ -830,7 +876,7 @@ describe('AlbumPhotos', () => {
   // photograph earns, not the default state of an album.
   processorApi.measure.mockResolvedValue({ kind: 'measured', blur: SHARP, edgeWidth: 2, texture: 5 })
   photosApi.photoBytes.mockResolvedValue(new Blob(['thumb']))
-      photosApi.swapPhotoOrder.mockResolvedValue(undefined)
+      photosApi.savePlacements.mockResolvedValue(undefined)
       photosApi.deletePhoto.mockResolvedValue(undefined)
 
       renderPhotos(overrides)
@@ -843,10 +889,10 @@ describe('AlbumPhotos', () => {
       fireEvent.click(screen.getByRole('button', { name: '← Move earlier' }))
 
       await waitFor(() =>
-        expect(photosApi.swapPhotoOrder).toHaveBeenCalledWith(
-          expect.objectContaining({ id: 'photo-1' }),
-          expect.objectContaining({ id: 'photo-0' }),
-        ),
+        expect(photosApi.savePlacements).toHaveBeenCalledWith([
+          { id: 'photo-1', sortOrder: 0 },
+          { id: 'photo-0', sortOrder: 1 },
+        ]),
       )
     })
 
@@ -1172,6 +1218,29 @@ describe('AlbumPhotos', () => {
       await screen.findByLabelText('Choose photos')
 
       chooseFiles(['two.jpg'])
+      await screen.findByText('Added 1 of 1.')
+
+      expect(onCoverChosen).not.toHaveBeenCalled()
+    })
+
+    it('keeps a cover she chose while the upload was still running', async () => {
+      let land: () => void = () => {}
+      photosApi.storePhoto.mockImplementation(async ({ sortOrder }: { sortOrder: number }) => {
+        await new Promise<void>((resolve) => (land = resolve))
+        return photo(sortOrder)
+      })
+      photosApi.listPhotos.mockResolvedValue([photo(5)])
+
+      const view = renderPhotos()
+      await screen.findByLabelText('Choose photos')
+      chooseFiles(['two.jpg'])
+      await waitFor(() => expect(photosApi.storePhoto).toHaveBeenCalled())
+
+      // She makes photo 5 the cover mid-upload; the album comes back with it.
+      view.rerender(
+        <AlbumPhotos album={{ ...album, coverPhotoId: 'photo-5' }} onCoverChosen={onCoverChosen} />,
+      )
+      land()
       await screen.findByText('Added 1 of 1.')
 
       expect(onCoverChosen).not.toHaveBeenCalled()

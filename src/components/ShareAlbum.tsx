@@ -16,7 +16,12 @@ export function ShareAlbum({ albumId, visibility, onChangeVisibility }: ShareAlb
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
   const [confirmingRotate, setConfirmingRotate] = useState(false)
+  // Sharing starts only after a yes. Arrow keys move the choice in a radio
+  // group, so a keyboard user looking at the options was sharing the album, and
+  // the link it had before comes back with it.
+  const [confirmingShare, setConfirmingShare] = useState(false)
   const confirmation = useConfirmation()
+  const shareConfirmation = useConfirmation()
   const rotateOpener = useReturnFocus(confirmingRotate)
   const [error, setError] = useState<string | null>(null)
 
@@ -75,9 +80,12 @@ export function ShareAlbum({ albumId, visibility, onChangeVisibility }: ShareAlb
             value="private"
             checked={visibility === 'private'}
             disabled={pending}
-            onChange={() =>
-              run(() => onChangeVisibility('private'), 'Could not stop sharing.')
-            }
+            onChange={() => {
+              setConfirmingShare(false)
+              if (visibility !== 'private') {
+                void run(() => onChangeVisibility('private'), 'Could not stop sharing.')
+              }
+            }}
           />
           <span>
             Only me
@@ -91,7 +99,7 @@ export function ShareAlbum({ albumId, visibility, onChangeVisibility }: ShareAlb
             value="link"
             checked={visibility === 'link'}
             disabled={pending}
-            onChange={() => run(() => onChangeVisibility('link'), 'Could not start sharing.')}
+            onChange={() => setConfirmingShare(true)}
           />
           <span>
             Anyone with the link
@@ -101,6 +109,39 @@ export function ShareAlbum({ albumId, visibility, onChangeVisibility }: ShareAlb
           </span>
         </label>
       </fieldset>
+
+      {confirmingShare && visibility !== 'link' && (
+        <div className="share-link">
+          <p className="field-hint" {...shareConfirmation.warning}>
+            Anyone who has the link will be able to open this album, without an account. If you
+            shared it before, the links you sent then will work again; replace the link afterwards
+            to stop them.
+          </p>
+          <div className="story-actions">
+            <button
+              className="primary-button"
+              type="button"
+              disabled={pending}
+              onClick={async () => {
+                if (await run(() => onChangeVisibility('link'), 'Could not start sharing.')) {
+                  setConfirmingShare(false)
+                }
+              }}
+            >
+              Share it
+            </button>
+            <button
+              className="text-button"
+              type="button"
+              disabled={pending}
+              onClick={() => setConfirmingShare(false)}
+              {...shareConfirmation.keep}
+            >
+              Keep it private
+            </button>
+          </div>
+        </div>
+      )}
 
       {visibility === 'link' && (
         <div className="share-link">

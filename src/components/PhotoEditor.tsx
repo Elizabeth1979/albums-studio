@@ -345,7 +345,9 @@ export function PhotoEditor({
           )}
         </div>
 
-        <form className="photo-editor-form" onSubmit={handleSubmit}>
+        {/* Any edit after a save takes "Saved." away: left up, it told her the
+            words she was still typing were safe, and closing lost them. */}
+        <form className="photo-editor-form" onSubmit={handleSubmit} onChange={() => setSaved(false)}>
           <label htmlFor="photo-caption">
             <span>Caption</span>
             <textarea
